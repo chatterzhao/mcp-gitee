@@ -20,19 +20,29 @@
  */
 import { OAuthProvider, AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
 import { handleMcpRequest } from "./mcp.js";
-import { CHATGPT_CIMD_URL, CHATGPT_CIMD_FALLBACK } from "./chatgpt-cimd.js";
+import {
+  CHATGPT_CIMD_URL,
+  CHATGPT_CIMD_FALLBACK,
+  CHATGPT_JWKS_URL,
+  CHATGPT_JWKS_FALLBACK,
+} from "./chatgpt-cimd.js";
 
-// Cloudflare Workers' outbound fetch to chatgpt.com/oauth/client.json can
-// return HTTP 403. Fall back to the validated public CIMD document so ChatGPT
-// can still complete CIMD-based OAuth authorization.
+// Cloudflare Workers' outbound fetch to chatgpt.com/oauth/* can return HTTP 403.
+// Fall back to the validated public CIMD / JWKS documents so ChatGPT can still
+// complete CIMD-based OAuth authorization and private_key_jwt token exchange.
+const CHATGPT_PUBLIC_DOCS = new Map([
+  [CHATGPT_CIMD_URL, CHATGPT_CIMD_FALLBACK],
+  [CHATGPT_JWKS_URL, CHATGPT_JWKS_FALLBACK],
+]);
 const nativeFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
-  if (url !== CHATGPT_CIMD_URL) return nativeFetch(input, init);
+  const fallback = CHATGPT_PUBLIC_DOCS.get(url);
+  if (!fallback) return nativeFetch(input, init);
   return nativeFetch(input, init).then((response) => {
     if (response.status !== 403) return response;
     response.body?.cancel().catch(() => {});
-    return new Response(CHATGPT_CIMD_FALLBACK, {
+    return new Response(fallback, {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
