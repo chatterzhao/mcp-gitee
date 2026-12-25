@@ -20,6 +20,24 @@
  */
 import { OAuthProvider, AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
 import { handleMcpRequest } from "./mcp.js";
+import { CHATGPT_CIMD_URL, CHATGPT_CIMD_FALLBACK } from "./chatgpt-cimd.js";
+
+// Cloudflare Workers' outbound fetch to chatgpt.com/oauth/client.json can
+// return HTTP 403. Fall back to the validated public CIMD document so ChatGPT
+// can still complete CIMD-based OAuth authorization.
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
+  if (url !== CHATGPT_CIMD_URL) return nativeFetch(input, init);
+  return nativeFetch(input, init).then((response) => {
+    if (response.status !== 403) return response;
+    response.body?.cancel().catch(() => {});
+    return new Response(CHATGPT_CIMD_FALLBACK, {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+};
 
 const MCP_PATH = "/mcp";
 const OAUTH_SCOPE = "mcp";
@@ -267,11 +285,9 @@ function getOAuthProvider(origin) {
         authorization_servers: [origin],
         resource_name: "Gitee MCP",
       },
-      // CIMD requires this Worker to fetch the client's metadata document
-      // (e.g. https://chatgpt.com/oauth/client.json) at authorization time,
-      // which fails on some networks. DCR (/register) works reliably, so
-      // disable CIMD and let clients use dynamic client registration.
-      clientIdMetadataDocumentEnabled: false,
+      // Lets ChatGPT use its Client ID Metadata Document; requires the
+      // `global_fetch_strictly_public` compatibility flag in wrangler.jsonc.
+      clientIdMetadataDocumentEnabled: true,
       onError: ({ status, code, description }) => {
         console.warn(`[oauth] ${status} ${code}: ${description}`);
       },
