@@ -22,7 +22,19 @@ account_id = "your-account-id"
 # 建议自定义 Token，至少需要权限:
 #   - 帐户 → Workers 脚本 → 编辑（Workers Scripts:Edit）
 #   - 帐户 → Workers KV Storage → 编辑（自动创建 OAUTH_KV 需要）
+# 自动绑定自定义域名使用 Cloudflare Custom Domains API，
+# 上述 Workers Scripts:Edit 权限已足够，无需额外的 DNS / Zone / Routes 权限。
 api_token = "your-cloudflare-api-token"
+
+# ========================================
+# 自定义域名（自动绑定 Cloudflare Custom Domain）
+# ========================================
+[domain]
+# 完整自定义域名，留空则只使用 workers.dev 地址
+# 域名所在站点需已在 Cloudflare 激活；重新执行 ./deploy.sh 会自动绑定并签发证书
+custom_domain = "mcp.yourdomain.com"
+# 站点主域名（Zone 名称，可选；不填则由 Cloudflare 自动匹配）
+zone_name = "yourdomain.com"
 
 [gitee]
 # Gitee 个人访问令牌: https://gitee.com/profile/personal_access_tokens
@@ -38,5 +50,13 @@ admin_password = "use-a-long-random-password"
 # 提示：
 # - 只读/可写工具白名单由 wrangler.jsonc 的 vars.ENABLED_TOOLSETS 控制，
 #   修改后重新执行 ./deploy.sh 即可。
-# - 想用自定义域名：部署完成后在 Cloudflare Dashboard → 该 Worker →
-#   Settings → Domains & Routes 添加 Custom Domain，无需改这里。
+# - 填写 [domain] 后，./deploy.sh 会通过 Custom Domains API 自动绑定域名并签发证书；
+#   也可以不填，改为在 Dashboard → 该 Worker → Settings → Domains & Routes 手动添加。
+#   workers.dev 域名在部分网络下不可达，生产使用建议绑定自定义域名。
+# - 部署成功后按脚本打印的「访问地址」验证（详细命令见 DEPLOY_CLOUDFLARE.md「部署后验证」）：
+#     curl -i https://<custom_domain>/healthz                              # 期望 200 ok
+#     curl -s https://<custom_domain>/.well-known/oauth-protected-resource/mcp
+#     curl -i -X POST https://<custom_domain>/mcp -H 'content-type: application/json' \
+#       -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'               # 期望 401 + WWW-Authenticate
+# - 客户端最终填 MCP 地址 https://<custom_domain>/mcp，选 OAuth，授权时输入 [auth].admin_password。
+#   例如 Codex CLI: codex mcp add gitee --url https://<custom_domain>/mcp && codex mcp login gitee

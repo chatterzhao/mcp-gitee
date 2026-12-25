@@ -1,31 +1,34 @@
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "gitee-mcp",
-  "main": "src/index.js",
-  // Set to the deploy date when you change this file.
-  "compatibility_date": "2026-12-25",
-  // Required for Client ID Metadata Documents (CIMD) used by ChatGPT/Codex.
-  "compatibility_flags": ["global_fetch_strictly_public"],
-  "workers_dev": true,
-  "preview_urls": false,
-  "upload_source_maps": true,
-  "observability": {
-    "enabled": true
-  },
-  // OAuth 2.1 grants/tokens/clients storage. No id needed: Wrangler
-  // provisions the namespace on first deploy and keeps it linked.
-  "kv_namespaces": [
-    {
-      "binding": "OAUTH_KV"
-    }
-  ],
-  // Pure Worker: no Containers, no Durable Objects — works on the Workers
-  // Free plan. Read-only allowlist for the first deployment; remove this var
-  // (or use DISABLED_TOOLSETS instead) to expose write tools such as
-  // create_issue, merge_pull, create_pull, create_comment, update_issue...
-  // Secrets (GITEE_ACCESS_TOKEN, ADMIN_PASSWORD) are NOT stored here.
-  // Optional var: GITEE_API_BASE (default https://gitee.com/api/v5).
-  "vars": {
-    "ENABLED_TOOLSETS": "list_user_repos,get_file_content,search_files_by_content,list_releases,search_open_source_repositories,compare_branches_tags,list_repo_pulls,get_pull_detail,get_diff_files,list_comments,get_repo_issue_detail,list_repo_issues,list_user_notifications,get_user_info,search_users"
-  }
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "gitee-mcp",
+	"main": "src/index.js",
+	// Set to the deploy date when you change this file.
+	"compatibility_date": "2026-12-25",
+	// Required for Client ID Metadata Documents (CIMD) used by ChatGPT/Codex.
+	"compatibility_flags": [
+		"global_fetch_strictly_public"
+	],
+	"workers_dev": true,
+	"preview_urls": false,
+	"upload_source_maps": true,
+	"observability": {
+		"enabled": true
+	},
+	// OAuth 2.1 grants/tokens/clients storage. No id needed: Wrangler
+	// provisions the namespace on first deploy and keeps it linked.
+	"kv_namespaces": [
+		{
+			"binding": "OAUTH_KV",
+			"id": "bcc3bb1f78bd446ea6a1a78ea48e809d"
+		}
+	],
+	// Pure Worker: no Containers, no Durable Objects — works on the Workers
+	// Free plan. Read-only allowlist for the first deployment; remove this var
+	// (or use DISABLED_TOOLSETS instead) to expose write tools such as
+	// create_issue, merge_pull, create_pull, create_comment, update_issue...
+	// Secrets (GITEE_ACCESS_TOKEN, ADMIN_PASSWORD) are NOT stored here.
+	// Optional var: GITEE_API_BASE (default https://gitee.com/api/v5).
+	"vars": {
+		"ENABLED_TOOLSETS": "list_user_repos,get_file_content,search_files_by_content,list_releases,search_open_source_repositories,compare_branches_tags,list_repo_pulls,get_pull_detail,get_diff_files,list_comments,get_repo_issue_detail,list_repo_issues,list_user_notifications,get_user_info,search_users"
+	}
 }

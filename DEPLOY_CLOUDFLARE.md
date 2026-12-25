@@ -82,10 +82,21 @@ Cloudflare Worker  (src/index.js)
 cd mcp-gitee                  # 当前位于 deploy 分支
 cp config.toml.example config.toml
 # 编辑 config.toml，填写 account_id / api_token / access_token / admin_password
+# 如需自定义域名，再填 [domain].custom_domain（及可选 zone_name）
 ./deploy.sh
 ```
 
-`deploy.sh` 会：读取 `config.toml` → 检查 Node.js → `npx wrangler deploy` → 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN` 和 `ADMIN_PASSWORD`（不会回显密钥）。Secrets 立即生效，无需再次部署。
+`deploy.sh` 会：读取 `config.toml` → 检查 Node.js → `npx wrangler deploy` → 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN` 和 `ADMIN_PASSWORD`（不会回显密钥）→ 若配置了 `[domain]`，绑定 Cloudflare Custom Domain 并等待证书签发。Secrets 立即生效，无需再次部署。
+
+自定义域名自动绑定（沿用 `cloudflare-vlees-proxy` 的 `[domain]` 配置键名，但改用 Cloudflare 官方 Custom Domains API，避免依赖 workers.dev 可达性和手工 DNS/路由）：
+
+```toml
+[domain]
+custom_domain = "mcp.yourdomain.com"
+zone_name = "yourdomain.com"   # 可选
+```
+
+域名所在站点需已在 Cloudflare 激活。脚本调用 `PUT /accounts/{account_id}/workers/domains`，Cloudflare 自动创建 DNS 记录并签发 TLS 证书；现有 `Workers Scripts:Edit` 权限已足够，无需额外 DNS / Zone / Routes 权限。Worker 按请求 origin 动态生成 OAuth 元数据，所以自定义域名和 workers.dev 都能直接用；切换域名后客户端需要重新授权。
 
 也可以手动执行等价命令：
 
@@ -99,45 +110,63 @@ npx wrangler secret put ADMIN_PASSWORD
 
 ## 部署后验证
 
-```bash
-BASE="https://gitee-mcp.<你的 workers 子域>.workers.dev"
+`./deploy.sh` 若配置了 `[domain]`，末尾应打印：
 
-# 1) 存活
-curl -sS "$BASE/healthz"                         # 期望: ok
+```
+OK: 自定义域名已绑定: mcp.lasend.cn → gitee-mcp
+OK: TLS 证书已就绪
+访问地址: https://mcp.lasend.cn/healthz  |  MCP: https://mcp.lasend.cn/mcp
+```
+
+（若证书仍在签发，先等几分钟再测。）然后用实际访问地址验证，自定义域名优先，未配置域名时用 `https://gitee-mcp.<workers 子域>.workers.dev`：
+
+```bash
+BASE="https://mcp.lasend.cn"
+
+# 1) 存活与落地页
+curl -sS -i "$BASE/healthz"                      # 期望: HTTP 200，正文 ok
+curl -sS "$BASE/"                                # 期望: Gitee MCP server 落地页
 
 # 2) 受保护资源元数据
 curl -sS "$BASE/.well-known/oauth-protected-resource/mcp"
-# 期望包含 "resource":"$BASE/mcp"、"scopes_supported":["mcp"]
+# 期望: "resource":"https://mcp.lasend.cn/mcp"、"scopes_supported":["mcp"]
 
 # 3) 授权服务器元数据（应包含 client_id_metadata_document_supported: true）
 curl -sS "$BASE/.well-known/oauth-authorization-server"
+# 期望: "issuer":"https://mcp.lasend.cn"、"authorization_endpoint":".../authorize"
 
 # 4) 未认证访问 /mcp 必须返回 401 + WWW-Authenticate
-curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' -d '{}' | head -12
-# 期望: HTTP/1.1 401 Unauthorized
-#       WWW-Authenticate: Bearer realm="OAuth", resource_metadata="$BASE/.well-known/oauth-protected-resource/mcp", scope="mcp"
+curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | head -12
+# 期望: HTTP 401，WWW-Authenticate: Bearer realm="OAuth", resource_metadata="..."
 ```
 
+全部通过说明域名、TLS 证书、Worker 和 OAuth 保护已生效。若 IPv6 链路不通而 IPv4 正常，可用 `curl -4` 复核，属本地网络问题而非部署问题。
+
+最后用 MCP 客户端走一次 OAuth 授权（输入 `ADMIN_PASSWORD`），调用 `get_user_info` 能返回 Gitee 用户信息，即证明 `GITEE_ACCESS_TOKEN` 也已生效。
+
 ## 接入客户端
+
+当前已部署地址：`https://mcp.lasend.cn/mcp`（OAuth 2.1 保护，首次连接需输入 `ADMIN_PASSWORD`）。换域名/重新部署时把下面 URL 替换为脚本输出的 `访问地址` 加 `/mcp`。
 
 ### ChatGPT
 
 1. 设置 → 连接器（或插件）→ 添加自定义 MCP 服务器。
-2. URL 填 `https://gitee-mcp.<你的 workers 子域>.workers.dev/mcp`。
+2. URL 填 `https://mcp.lasend.cn/mcp`。
 3. 身份验证选 **OAuth**（由 `.well-known` 自动发现，无需填 OAuth 客户端信息）。
-4. 点击授权后会打开本服务的 `/authorize` 页面，输入 `ADMIN_PASSWORD` → **允许**。
+4. 点击授权后会打开 `/authorize` 页面，输入 `ADMIN_PASSWORD` → **允许**。
 5. 返回 ChatGPT 后应能看到工具列表（第一版为 15 个只读工具）。
 
 ### Codex CLI
 
 ```bash
-codex mcp add gitee --url https://gitee-mcp.<你的 workers 子域>.workers.dev/mcp
+codex mcp add gitee --url https://mcp.lasend.cn/mcp
 codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD 完成授权
 ```
 
 ### 其他 MCP 客户端（Claude、Cursor 等）
 
-客户端支持 OAuth 时直接填上面的 URL（`/mcp`）。不支持 OAuth 的客户端本服务不提供静态 Bearer 入口，避免把 Gitee 权限暴露成长期明文 token。
+客户端支持 OAuth 时直接填 `https://mcp.lasend.cn/mcp`。不支持 OAuth 的客户端本服务不提供静态 Bearer 入口，避免把 Gitee 权限暴露成长期明文 token。
 
 ## 安全设计
 
@@ -171,6 +200,7 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 | 现象 | 处理 |
 |---|---|
 | 部署失败提示找不到 `OAUTH_KV` / 权限不足 | 确认 API Token 含 Workers Scripts:Edit 与 Workers KV:Edit；Workers Builds 方式会自动创建绑定 |
+| 自定义域名未生效 / 浏览器提示无法连接 | 重跑 `./deploy.sh` 看「绑定自定义域名」是否报 Cloudflare API 错误，并确认打印了「TLS 证书已就绪」；再 `curl -i https://<你的域名>/healthz` 检查是否返回 200 `ok`（证书刚签发时可能需要几分钟） |
 | `/mcp` 返回 401 | 属正常（需 OAuth token）。用 ChatGPT/Codex 走 OAuth，或按上面验证命令检查元数据是否可达 |
 | ChatGPT 授权失败 | 依次确认 `/healthz`、`/.well-known/oauth-protected-resource/mcp`、`/.well-known/oauth-authorization-server` 公网可达且为 HTTPS；`npx wrangler tail` 查看 `[oauth]` 日志 |
 | 提示密码错误 | 确认 Dashboard 里的 `ADMIN_PASSWORD` 已保存；密码长度需 ≥ 8 |
