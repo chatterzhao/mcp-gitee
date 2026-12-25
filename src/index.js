@@ -276,8 +276,13 @@ async function handleAuthorize(request, env) {
       scope: approved.request.scope,
       props: { userId: "owner" },
     });
-
-    approved.headers.set("Location", redirectTo);
+    // RFC 9207: our metadata advertises authorization_response_iss_parameter_supported,
+    // so every authorization response (including the code redirect) must carry iss.
+    const redirectUrl = new URL(redirectTo);
+    if (!redirectUrl.searchParams.has("iss")) {
+      redirectUrl.searchParams.set("iss", new URL(request.url).origin);
+    }
+    approved.headers.set("Location", redirectUrl.href);
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {
     if (error instanceof AuthorizationError && error.redirectTo) {
