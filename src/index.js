@@ -234,7 +234,7 @@ async function handleAuthorize(request, env) {
       });
     }
     if (error instanceof CimdFetchError) {
-      console.error("Failed to fetch client metadata:", error);
+      console.error("[oauth] CIMD fetch failed:", error.reason, error.metadataUrl, error.detail);
       return new Response("无法验证客户端元数据，请稍后重试。", {
         status: 400,
         headers: { "content-type": "text/plain; charset=utf-8" },
@@ -267,9 +267,11 @@ function getOAuthProvider(origin) {
         authorization_servers: [origin],
         resource_name: "Gitee MCP",
       },
-      // Lets ChatGPT use its Client ID Metadata Document; requires the
-      // `global_fetch_strictly_public` compatibility flag in wrangler.jsonc.
-      clientIdMetadataDocumentEnabled: true,
+      // CIMD requires this Worker to fetch the client's metadata document
+      // (e.g. https://chatgpt.com/oauth/client.json) at authorization time,
+      // which fails on some networks. DCR (/register) works reliably, so
+      // disable CIMD and let clients use dynamic client registration.
+      clientIdMetadataDocumentEnabled: false,
       onError: ({ status, code, description }) => {
         console.warn(`[oauth] ${status} ${code}: ${description}`);
       },
