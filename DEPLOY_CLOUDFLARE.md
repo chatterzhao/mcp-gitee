@@ -14,7 +14,7 @@ Cloudflare Worker  (src/index.js)
   ├─ OAuth 授权服务器 + 资源服务器  (@cloudflare/workers-oauth-provider)
   │    ├─ /.well-known/oauth-protected-resource/mcp
   │    ├─ /.well-known/oauth-authorization-server
-  │    ├─ /register (DCR)  /oauth/token  /authorize
+  │    ├─ /oauth/register (DCR)  /oauth/token  /authorize
   │    └─ /authorize 页面由 ADMIN_PASSWORD 保护
   └─ /mcp  (src/mcp.js: 无状态 Streamable HTTP MCP 服务)
         └─ src/tools.js: 25 个 Gitee MCP 工具（与原 Go 实现一一对应）
@@ -96,7 +96,7 @@ custom_domain = "mcp.yourdomain.com"
 zone_name = "yourdomain.com"   # 可选
 ```
 
-域名所在站点需已在 Cloudflare 激活。脚本调用 `PUT /accounts/{account_id}/workers/domains`，Cloudflare 自动创建 DNS 记录并签发 TLS 证书；现有 `Workers Scripts:Edit` 权限已足够，无需额外 DNS / Zone / Routes 权限。Worker 按请求 origin 动态生成 OAuth 元数据，所以自定义域名和 workers.dev 都能直接用；切换域名后客户端需要重新授权。
+域名所在站点需已在 Cloudflare 激活。脚本调用 `PUT /accounts/{account_id}/workers/domains`，Cloudflare 自动创建 DNS 记录并签发 TLS 证书；现有 `Workers Scripts:Edit` 权限已足够，无需额外 DNS / Zone / Routes 权限。脚本同时把 `PUBLIC_ORIGIN` 写入 Worker Secret（`https://<custom_domain>`），Worker 据此校验 `/authorize` 来源；切换域名后客户端需要重新授权。
 
 也可以手动执行等价命令：
 
@@ -129,7 +129,7 @@ curl -sS "$BASE/"                                # 期望: Gitee MCP server 落�
 
 # 2) 受保护资源元数据
 curl -sS "$BASE/.well-known/oauth-protected-resource/mcp"
-# 期望: "resource":"https://mcp.lasend.cn/mcp"、"scopes_supported":["mcp"]
+# 期望: "resource":"https://mcp.lasend.cn/mcp"、"scopes_supported":["mcp:access"]
 
 # 3) 授权服务器元数据（含 registration_endpoint，供客户端走 DCR）
 curl -sS "$BASE/.well-known/oauth-authorization-server"
@@ -175,7 +175,7 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 - **授权页防伪**：使用库自带的 `beginConsent` / `approveConsent` / `denyConsent`（浏览器绑定 Cookie、一次性 handle），页面带 CSP、禁止 iframe、所有客户端字段都做 HTML 转义。
 - **默认只读**：`wrangler.jsonc` 的 `vars.ENABLED_TOOLSETS` 只开放 15 个只读工具；`DISABLED_TOOLSETS` 为备用黑名单。客户端无法通过请求头影响工具列表（白名单只在服务端配置中读取）。
 - **密钥不落库**：`GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 只保存在 Cloudflare Secret，仓库内无任何真实密钥；`GITEE_API_BASE` 可在需要时指向兼容 Gitee API v5 的代理。
-- **客户端注册**：开启 CIMD（`client_id_metadata_document_supported: true`），同时支持 `/register` 的 DCR。由于 Cloudflare Worker 访问 `chatgpt.com/oauth/client.json` 在某些网络下会返回 403，`src/index.js` 对该公开文档做了 403 回退（见 `src/chatgpt-cimd.js`），避免 ChatGPT 授权时出现「无法验证客户端元数据」。
+- **客户端注册**：开启 CIMD（`client_id_metadata_document_supported: true`），同时支持 `/oauth/register` 的 DCR；授权响应带 RFC 9207 `iss` 参数，与元数据 `issuer` 一致。由于 Cloudflare Worker 访问 `chatgpt.com/oauth/client.json` 在某些网络下会返回 403，`src/index.js` 对该公开文档做了 403 回退（见 `src/chatgpt-cimd.js`），避免 ChatGPT 授权时出现「无法验证客户端元数据」。
 
 ## 开放写工具（可选）
 
@@ -193,7 +193,7 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 
 ## 自定义域名
 
-在 Worker → Settings → Domains & Routes 添加 Custom Domain 即可。Worker 会按请求的 origin 动态生成 OAuth issuer / resource / 回调元数据，所以 workers.dev 和自定义域名都能工作。切换域名后，客户端需要重新走一次 OAuth 授权（旧 token 绑定旧 resource）。
+在 Worker → Settings → Domains & Routes 添加 Custom Domain，并把 `PUBLIC_ORIGIN` Secret 设为 `https://<你的域名>`（`./deploy.sh` 会自动完成）。Worker 按请求的 origin 动态生成 OAuth issuer / resource / 回调元数据，所以 workers.dev 和自定义域名都能工作。切换域名后，客户端需要重新走一次 OAuth 授权（旧 token 绑定旧 resource）。
 
 ## 排查
 

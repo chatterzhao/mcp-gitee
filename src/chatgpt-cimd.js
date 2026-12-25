@@ -15,7 +15,7 @@ export const CHATGPT_CIMD_FALLBACK = JSON.stringify({
   logo_uri: "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
   token_endpoint_auth_method: "private_key_jwt",
   token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
-  grant_types: ["authorization_code", "refresh_token"],
+  grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
   response_types: ["code"],
   token_endpoint_auth_signing_alg: "RS256",
   jwks_uri: CHATGPT_JWKS_URL,

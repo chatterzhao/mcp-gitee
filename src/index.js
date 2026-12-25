@@ -13,6 +13,7 @@
  * Secrets (set in Cloudflare dashboard or with `wrangler secret put`):
  *   - GITEE_ACCESS_TOKEN : Gitee personal access token used for API calls
  *   - ADMIN_PASSWORD     : password protecting the /authorize consent page
+ *   - PUBLIC_ORIGIN      : canonical HTTPS origin of the custom domain (optional)
  *
  * Vars (wrangler.jsonc):
  *   - ENABLED_TOOLSETS / DISABLED_TOOLSETS : tool allow/deny list
@@ -50,7 +51,7 @@ globalThis.fetch = (input, init) => {
 };
 
 const MCP_PATH = "/mcp";
-const OAUTH_SCOPE = "mcp";
+const OAUTH_SCOPE = "mcp:access";
 
 // ---------------------------------------------------------------------------
 // OAuth-protected MCP API handler
@@ -139,7 +140,7 @@ function withConsentCookie(request, binding) {
   if (existing.split(";").some((part) => part.trim().startsWith(`${binding.name}=`))) return request;
   const headers = new Headers(request.headers);
   headers.set("Cookie", [existing, `${binding.name}=${binding.value}`].filter(Boolean).join("; "));
-  return new Request(request.url, { method: "GET", headers });
+  return new Request(request, { headers });
 }
 
 function renderConsentPage(details, handle, errorMessage, binding) {
@@ -214,19 +215,24 @@ function consentResponse(details, handle, errorMessage, extraHeaders, status = 2
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   headers.set("X-Frame-Options", "DENY");
-  headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+  headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com");
   headers.set("Referrer-Policy", "no-referrer");
   return new Response(renderConsentPage(details, handle, errorMessage, binding), { status, headers });
 }
 
 async function handleAuthorize(request, env) {
   const oauth = env.OAUTH_PROVIDER;
+  const origin = new URL(request.url).origin;
 
   if (request.method !== "GET" && request.method !== "POST") {
     return new Response("Method Not Allowed\n", {
       status: 405,
       headers: { Allow: "GET, POST" },
     });
+  }
+
+  if (env.PUBLIC_ORIGIN && origin !== env.PUBLIC_ORIGIN) {
+    return new Response("Forbidden\n", { status: 403 });
   }
 
   try {
@@ -239,6 +245,9 @@ async function handleAuthorize(request, env) {
     }
 
     // POST: approve or deny the consent form posted by the browser.
+    if (request.headers.get("Origin") && request.headers.get("Origin") !== origin) {
+      return new Response("Forbidden\n", { status: 403 });
+    }
     const form = await request.formData();
     const handle = String(form.get("handle") || "");
     const decision = String(form.get("decision") || "deny");
@@ -268,27 +277,29 @@ async function handleAuthorize(request, env) {
       return consentResponse(details, handle, "管理员密码不正确，请重试。", new Headers(), 401, binding);
     }
 
-    const approved = await oauth.approveConsent(consentRequest, handle);
+    const approved = await oauth.approveConsent(consentRequest, handle, { scope: [OAUTH_SCOPE] });
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,
       userId: "owner",
       metadata: {},
-      scope: approved.request.scope,
+      scope: [OAUTH_SCOPE],
       props: { userId: "owner" },
+      revokeExistingGrants: false,
     });
     // RFC 9207: our metadata advertises authorization_response_iss_parameter_supported,
     // so every authorization response (including the code redirect) must carry iss.
     const redirectUrl = new URL(redirectTo);
     if (!redirectUrl.searchParams.has("iss")) {
-      redirectUrl.searchParams.set("iss", new URL(request.url).origin);
+      redirectUrl.searchParams.set("iss", origin);
     }
     approved.headers.set("Location", redirectUrl.href);
+    approved.headers.set("Cache-Control", "no-store");
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {
     if (error instanceof AuthorizationError && error.redirectTo) {
       const redirectUrl = new URL(error.redirectTo);
       if (!redirectUrl.searchParams.has("iss")) {
-        redirectUrl.searchParams.set("iss", new URL(request.url).origin);
+        redirectUrl.searchParams.set("iss", origin);
       }
       return Response.redirect(redirectUrl.href, 302);
     }
@@ -324,8 +335,8 @@ function getOAuthProvider(origin) {
       defaultHandler,
       authorizeEndpoint: "/authorize",
       tokenEndpoint: "/oauth/token",
-      clientRegistrationEndpoint: "/register",
-      scopesSupported: [OAUTH_SCOPE, "offline_access"],
+      clientRegistrationEndpoint: "/oauth/register",
+      scopesSupported: [OAUTH_SCOPE],
       requiredScopes: [OAUTH_SCOPE],
       resourceMetadata: {
         resource: `${origin}${MCP_PATH}`,
@@ -346,7 +357,7 @@ function getOAuthProvider(origin) {
 
 export default {
   async fetch(request, env, ctx) {
-    const origin = new URL(request.url).origin;
-    return getOAuthProvider(origin).fetch(request, env, ctx);
+    const url = new URL(request.url);
+    return getOAuthProvider(url.origin).fetch(request, env, ctx);
   },
 };

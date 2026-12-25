@@ -186,6 +186,9 @@ else
 fi
 printf '%s' "$GITEE_TOKEN" | npx wrangler secret put GITEE_ACCESS_TOKEN
 printf '%s' "$ADMIN_PASSWORD" | npx wrangler secret put ADMIN_PASSWORD
+if [ -n "$CUSTOM_DOMAIN" ]; then
+  printf 'https://%s' "$CUSTOM_DOMAIN" | npx wrangler secret put PUBLIC_ORIGIN
+fi
 
 if [ -n "$CUSTOM_DOMAIN" ]; then
   sync_custom_domain "$(read_worker_name)"
