@@ -15,11 +15,11 @@
 		"enabled": true
 	},
 	// OAuth 2.1 grants/tokens/clients storage. No id needed: Wrangler
-	// provisions the namespace on first deploy and keeps it linked.
+	// provisions the namespace on first deploy and writes the id into the
+	// local copy of this file (do not commit your account-specific id).
 	"kv_namespaces": [
 		{
-			"binding": "OAUTH_KV",
-			"id": "bcc3bb1f78bd446ea6a1a78ea48e809d"
+			"binding": "OAUTH_KV"
 		}
 	],
 	// Pure Worker: no Containers, no Durable Objects — works on the Workers

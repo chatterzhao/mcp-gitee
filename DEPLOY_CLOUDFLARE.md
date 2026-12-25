@@ -55,9 +55,9 @@ Cloudflare Worker  (src/index.js)
 
 ## 方式 A：GitHub → Workers Builds（推荐，全程云端，不需要本机装任何工具）
 
-`deploy` 分支已推送到 `git@github.com:chatterzhao/mcp-gitee.git`。
+先 fork 本仓库，并切换到 `deploy` 分支。
 
-1. 打开 <https://dash.cloudflare.com> → **Workers & Pages** → **Create** → 连接 Git 仓库（Workers Builds）→ 授权并选择 `chatterzhao/mcp-gitee`。
+1. 打开 <https://dash.cloudflare.com> → **Workers & Pages** → **Create** → 连接 Git 仓库（Workers Builds）→ 授权并选择 `<your-owner>/mcp-gitee`。
 2. 配置：
    - 项目 / Worker 名称：`gitee-mcp`（与 `wrangler.jsonc` 的 `name` 一致）
    - Production branch：`deploy`
@@ -86,7 +86,7 @@ cp config.toml.example config.toml
 ./deploy.sh
 ```
 
-`deploy.sh` 会：读取 `config.toml` → 检查 Node.js → `npx wrangler deploy` → 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN` 和 `ADMIN_PASSWORD`（不会回显密钥）→ 若配置了 `[domain]`，绑定 Cloudflare Custom Domain 并等待证书签发。Secrets 立即生效，无需再次部署。
+`deploy.sh` 会：读取 `config.toml` → 检查 Node.js → `npx wrangler deploy` → 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 与 `PUBLIC_ORIGIN`（不会回显密钥）→ 若配置了 `[domain]`，绑定 Cloudflare Custom Domain 并等待证书签发。Secrets 立即生效，无需再次部署。
 
 自定义域名自动绑定（沿用 `cloudflare-vlees-proxy` 的 `[domain]` 配置键名，但改用 Cloudflare 官方 Custom Domains API，避免依赖 workers.dev 可达性和手工 DNS/路由）：
 
@@ -113,15 +113,15 @@ npx wrangler secret put ADMIN_PASSWORD
 `./deploy.sh` 若配置了 `[domain]`，末尾应打印：
 
 ```
-OK: 自定义域名已绑定: mcp.lasend.cn → gitee-mcp
+OK: 自定义域名已绑定: mcp.example.com → gitee-mcp
 OK: TLS 证书已就绪
-访问地址: https://mcp.lasend.cn/healthz  |  MCP: https://mcp.lasend.cn/mcp
+访问地址: https://mcp.example.com/healthz  |  MCP: https://mcp.example.com/mcp
 ```
 
 （若证书仍在签发，先等几分钟再测。）然后用实际访问地址验证，自定义域名优先，未配置域名时用 `https://gitee-mcp.<workers 子域>.workers.dev`：
 
 ```bash
-BASE="https://mcp.lasend.cn"
+BASE="https://mcp.example.com"
 
 # 1) 存活与落地页
 curl -sS -i "$BASE/healthz"                      # 期望: HTTP 200，正文 ok
@@ -129,11 +129,11 @@ curl -sS "$BASE/"                                # 期望: Gitee MCP server 落�
 
 # 2) 受保护资源元数据
 curl -sS "$BASE/.well-known/oauth-protected-resource/mcp"
-# 期望: "resource":"https://mcp.lasend.cn/mcp"、"scopes_supported":["mcp:access"]
+# 期望: "resource":"https://mcp.example.com/mcp"、"scopes_supported":["mcp:access"]
 
 # 3) 授权服务器元数据（含 registration_endpoint，供客户端走 DCR）
 curl -sS "$BASE/.well-known/oauth-authorization-server"
-# 期望: "issuer":"https://mcp.lasend.cn"、"authorization_endpoint":".../authorize"
+# 期望: "issuer":"https://mcp.example.com"、"authorization_endpoint":".../authorize"
 
 # 4) 未认证访问 /mcp 必须返回 401 + WWW-Authenticate
 curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' \
@@ -147,12 +147,12 @@ curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' \
 
 ## 接入客户端
 
-当前已部署地址：`https://mcp.lasend.cn/mcp`（OAuth 2.1 保护，首次连接需输入 `ADMIN_PASSWORD`）。换域名/重新部署时把下面 URL 替换为脚本输出的 `访问地址` 加 `/mcp`。
+部署完成后的 MCP 地址为 `https://mcp.example.com/mcp`（OAuth 2.1 保护，首次连接需输入 `ADMIN_PASSWORD`）。换域名/重新部署时把下面 URL 替换为脚本输出的「访问地址」加 `/mcp`。
 
 ### ChatGPT
 
 1. 设置 → 连接器（或插件）→ 添加自定义 MCP 服务器。
-2. URL 填 `https://mcp.lasend.cn/mcp`。
+2. URL 填 `https://mcp.example.com/mcp`。
 3. 身份验证选 **OAuth**（由 `.well-known` 自动发现，无需填 OAuth 客户端信息）。
 4. 点击授权后会打开 `/authorize` 页面，输入 `ADMIN_PASSWORD` → **允许**。
 5. 返回 ChatGPT 后应能看到工具列表（第一版为 15 个只读工具）。
@@ -160,13 +160,13 @@ curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' \
 ### Codex CLI
 
 ```bash
-codex mcp add gitee --url https://mcp.lasend.cn/mcp
+codex mcp add gitee --url https://mcp.example.com/mcp
 codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD 完成授权
 ```
 
 ### 其他 MCP 客户端（Claude、Cursor 等）
 
-客户端支持 OAuth 时直接填 `https://mcp.lasend.cn/mcp`。不支持 OAuth 的客户端本服务不提供静态 Bearer 入口，避免把 Gitee 权限暴露成长期明文 token。
+客户端支持 OAuth 时直接填 `https://mcp.example.com/mcp`。不支持 OAuth 的客户端本服务不提供静态 Bearer 入口，避免把 Gitee 权限暴露成长期明文 token。
 
 ## 安全设计
 
@@ -176,6 +176,17 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 - **默认只读**：`wrangler.jsonc` 的 `vars.ENABLED_TOOLSETS` 只开放 15 个只读工具；`DISABLED_TOOLSETS` 为备用黑名单。客户端无法通过请求头影响工具列表（白名单只在服务端配置中读取）。
 - **密钥不落库**：`GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 只保存在 Cloudflare Secret，仓库内无任何真实密钥；`GITEE_API_BASE` 可在需要时指向兼容 Gitee API v5 的代理。
 - **客户端注册**：开启 CIMD（`client_id_metadata_document_supported: true`），同时支持 `/oauth/register` 的 DCR；授权响应带 RFC 9207 `iss` 参数，与元数据 `issuer` 一致。由于 Cloudflare Worker 访问 `chatgpt.com/oauth/client.json` 在某些网络下会返回 403，`src/index.js` 对该公开文档做了 403 回退（见 `src/chatgpt-cimd.js`），避免 ChatGPT 授权时出现「无法验证客户端元数据」。
+
+## 可访问的仓库范围
+
+本服务**没有独立的「允许哪些仓库」配置项**，仓库范围由 Gitee PAT 决定（与官方 `oschina/mcp-gitee`、`api.gitee.com/mcp`、`mcp-gitee-ent` 及 `sumce/OpenaiMCP-Gitee` 一致）：
+
+- 想只开放某几个仓库：在 Gitee 为该 PAT 只授予对应仓库权限，或使用只具备目标仓库权限的账号令牌。
+- 想开放账号下全部仓库：PAT 勾选 `projects`（以及 `issues`、`pull_requests`、`notes`、`user_info`）。
+- 想限制能调用的操作：用 `wrangler.jsonc` 的 `ENABLED_TOOLSETS` / `DISABLED_TOOLSETS` 做工具级白/黑名单（上游 Go 版还支持每次请求的 `X-MCP-Enabled-Tools` 头；本 Worker 版固定由服务端配置，避免客户端绕过）。
+- 少数单仓库场景的第三方 MCP（如 `liliangshan/mcp-server-gitee-pull-request`）会通过 `owner` + `repo` 环境变量锁定单个仓库，多仓库需运行多个实例；本服务面向通用 Gitee 账号，因此采用 PAT + 工具白名单模型。
+
+如需在本 Worker 上增加 `ALLOWED_REPOS=owner/repo,owner2/*` 之类的仓库级白名单，可在 `src/gitee.js` 发出 API 请求前按 `owner`/`repo` 参数拦截，但要注意 `list_user_repos`、`search_open_source_repositories`、`get_user_info` 等全局工具不受 `owner/repo` 约束。
 
 ## 开放写工具（可选）
 
@@ -210,6 +221,22 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 | 工具返回 `Invalid parameter: number...` | `number` 类参数需为整数（数字或整数字符串） |
 | 工具列表缺少某些工具 | 检查 `wrangler.jsonc` 或 Dashboard 里的 `ENABLED_TOOLSETS`；写工具默认被白名单挡住 |
 | 想看请求日志 | `npx wrangler tail`（Workers Logs），工具错误会带 `[mcp-gitee]` 前缀 |
+
+## ChatGPT 接入踩坑记录
+
+部署与 ChatGPT OAuth 联调中遇到并已解决的问题，供二次开发参考：
+
+| 现象 | 根因 | 处理 |
+|---|---|---|
+| 首次部署报 `Authentication error [code: 10000]` 且提示 provision `OAUTH_KV` | API Token 缺少 KV 创建权限 | 补 `Workers KV Storage:Edit`（Edit 已包含 Read），`wrangler.jsonc` 不写死 KV id，由 Wrangler 自动创建 |
+| 域名配置不生效、workers.dev 不可达 | `deploy.sh` 原来没读 `[domain]`，且手工 DNS/route 不稳定 | 改用 Cloudflare Custom Domains API（`PUT /accounts/{id}/workers/domains`），并写入 `PUBLIC_ORIGIN` Secret |
+| ChatGPT 报「无法验证客户端元数据」 | Worker 出站访问 `chatgpt.com/oauth/client.json` 返回 403 | `src/index.js` 对公开的 CIMD / JWKS 文档做 403 回退（`src/chatgpt-cimd.js`），保留 `private_key_jwt` 与 `jwks_uri` |
+| 授权后报 `This authorization was not started in this browser` | Safari 跨站弹窗丢失 `__Host-oauth-consent-*` Cookie | 把同一绑定值放入隐藏表单字段 `bindingName`/`bindingValue`，POST 时补回 Cookie |
+| ChatGPT 拿到 code 后不换 token | 元数据声明 `authorization_response_iss_parameter_supported: true`，但重定向缺 RFC 9207 `iss` | 授权成功与错误重定向都补 `iss`，且值必须与发现元数据 `issuer` 完全一致 |
+| 点「允许」后页面只显示 `Forbidden` | 对 POST `/authorize` 额外加了 `Origin` 校验，ChatGPT 弹窗提交的 Origin 与 Worker origin 不同 | 移除 POST `Origin` 校验（OAuth 绑定 Cookie + 一次性 handle 已防 CSRF） |
+| 工具返回 `404 Not Found Project` / `401 no 'projects' scope` | 仓库属于 GitHub 或 Gitee PAT 缺少 `projects` scope | 确认使用 Gitee 上的 `owner/repo`；PAT 勾选 `projects`、`issues`、`pull_requests`、`notes`、`user_info` |
+
+经验：OAuth 配置（scope、注册端点、`iss`、CIMD）尽量对齐已验证可接入 ChatGPT 的实现（如 `sumce/OpenaiMCP-Gitee`），改动务必逐项验证；不要在授权表单 POST 上叠加额外 Origin 限制。
 
 ## 本地自测（无需 Docker / 无需 Cloudflare 账号）
 
