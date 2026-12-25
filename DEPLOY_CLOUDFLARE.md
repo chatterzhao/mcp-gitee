@@ -131,7 +131,7 @@ curl -sS "$BASE/"                                # 期望: Gitee MCP server 落�
 curl -sS "$BASE/.well-known/oauth-protected-resource/mcp"
 # 期望: "resource":"https://mcp.lasend.cn/mcp"、"scopes_supported":["mcp"]
 
-# 3) 授权服务器元数据（应包含 client_id_metadata_document_supported: true）
+# 3) 授权服务器元数据（含 registration_endpoint，供客户端走 DCR）
 curl -sS "$BASE/.well-known/oauth-authorization-server"
 # 期望: "issuer":"https://mcp.lasend.cn"、"authorization_endpoint":".../authorize"
 
@@ -175,7 +175,7 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 - **授权页防伪**：使用库自带的 `beginConsent` / `approveConsent` / `denyConsent`（浏览器绑定 Cookie、一次性 handle），页面带 CSP、禁止 iframe、所有客户端字段都做 HTML 转义。
 - **默认只读**：`wrangler.jsonc` 的 `vars.ENABLED_TOOLSETS` 只开放 15 个只读工具；`DISABLED_TOOLSETS` 为备用黑名单。客户端无法通过请求头影响工具列表（白名单只在服务端配置中读取）。
 - **密钥不落库**：`GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 只保存在 Cloudflare Secret，仓库内无任何真实密钥；`GITEE_API_BASE` 可在需要时指向兼容 Gitee API v5 的代理。
-- **CIMD**：开启 `client_id_metadata_document_supported`，ChatGPT 会用其 Client ID 元数据文档作为 `client_id`，无需动态注册。
+- **客户端注册**：关闭 CIMD（`client_id_metadata_document_supported: false`），由客户端通过 `/register` 走动态客户端注册（DCR）；这样 Worker 无需在授权时反向拉取 ChatGPT 的元数据文档，避免部分网络下出现「无法验证客户端元数据」。
 
 ## 开放写工具（可选）
 

@@ -4,7 +4,7 @@
 	"main": "src/index.js",
 	// Set to the deploy date when you change this file.
 	"compatibility_date": "2026-12-25",
-	// Required for Client ID Metadata Documents (CIMD) used by ChatGPT/Codex.
+	// Strictly public outbound fetch (kept for OAuth client metadata security).
 	"compatibility_flags": [
 		"global_fetch_strictly_public"
 	],
