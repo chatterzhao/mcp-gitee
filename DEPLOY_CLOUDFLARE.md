@@ -52,7 +52,7 @@ Cloudflare Worker  (src/index.js)
    - 项目 / Worker 名称：`gitee-mcp`（与 `wrangler.jsonc` 的 `name` 一致）
    - Production branch：`deploy`
    - Root directory：`/`
-   - Build command：`npm ci`（或留空，Workers Builds 会按 `package.json` 自动装依赖）
+   - Build command：留空即可（Workers Builds 会按 `package.json` / `package-lock.json` 自动安装依赖；如页面要求必填，可填 `npm ci`）
    - Deploy command：`npx wrangler deploy`
    - 非生产分支构建：关闭
 3. 保存并等待首次构建。Wrangler 会自动创建并绑定 `OAUTH_KV`（无需手工创建，也不需要在仓库里填写 KV id）。
