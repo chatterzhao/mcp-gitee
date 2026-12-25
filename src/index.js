@@ -286,7 +286,11 @@ async function handleAuthorize(request, env) {
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {
     if (error instanceof AuthorizationError && error.redirectTo) {
-      return Response.redirect(error.redirectTo, 302);
+      const redirectUrl = new URL(error.redirectTo);
+      if (!redirectUrl.searchParams.has("iss")) {
+        redirectUrl.searchParams.set("iss", new URL(request.url).origin);
+      }
+      return Response.redirect(redirectUrl.href, 302);
     }
     if (error instanceof AuthorizationError) {
       return new Response(escapeHtml(error.description || "授权请求无效"), {
