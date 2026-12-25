@@ -112,7 +112,27 @@ async function verifyAdminPassword(input, expected) {
   return diff === 0;
 }
 
-function renderConsentPage(details, handle, errorMessage) {
+function parseSetCookie(setCookie) {
+  if (!setCookie) return null;
+  const pair = setCookie.split(";")[0];
+  const eq = pair.indexOf("=");
+  if (eq <= 0) return null;
+  return { name: pair.slice(0, eq).trim(), value: pair.slice(eq + 1).trim() };
+}
+
+// Some browsers drop the consent cookie when /authorize is opened from a
+// cross-site popup. Carry the same high-entropy binding as hidden fields so
+// the OAuth library's browser-binding check still succeeds.
+function withConsentCookie(request, binding) {
+  if (!binding?.name || !binding?.value) return request;
+  const existing = request.headers.get("Cookie") || "";
+  if (existing.split(";").some((part) => part.trim().startsWith(`${binding.name}=`))) return request;
+  const headers = new Headers(request.headers);
+  headers.set("Cookie", [existing, `${binding.name}=${binding.value}`].filter(Boolean).join("; "));
+  return new Request(request.url, { method: "GET", headers });
+}
+
+function renderConsentPage(details, handle, errorMessage, binding) {
   const clientName = escapeHtml(details.clientName || "MCP 客户端");
   const redirectHost = escapeHtml(details.redirectHost || details.redirectUri || "");
   const clientDomain = details.clientDomain ? escapeHtml(details.clientDomain) : "";
@@ -166,6 +186,8 @@ function renderConsentPage(details, handle, errorMessage) {
     <label for="password">管理员密码（Cloudflare Secret <code>ADMIN_PASSWORD</code>）</label>
     <input id="password" name="password" type="password" required autofocus>
     <input type="hidden" name="handle" value="${escapeHtml(handle)}">
+    ${binding?.name ? `<input type="hidden" name="bindingName" value="${escapeHtml(binding.name)}">` : ""}
+    ${binding?.value ? `<input type="hidden" name="bindingValue" value="${escapeHtml(binding.value)}">` : ""}
     ${hiddenDetails}
     <div class="actions">
       <button type="submit" name="decision" value="deny" formnovalidate>拒绝</button>
@@ -177,14 +199,14 @@ function renderConsentPage(details, handle, errorMessage) {
 </html>`;
 }
 
-function consentResponse(details, handle, errorMessage, extraHeaders, status = 200) {
+function consentResponse(details, handle, errorMessage, extraHeaders, status = 200, binding) {
   const headers = new Headers(extraHeaders);
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
   headers.set("Referrer-Policy", "no-referrer");
-  return new Response(renderConsentPage(details, handle, errorMessage), { status, headers });
+  return new Response(renderConsentPage(details, handle, errorMessage, binding), { status, headers });
 }
 
 async function handleAuthorize(request, env) {
@@ -202,16 +224,22 @@ async function handleAuthorize(request, env) {
       const authRequest = await oauth.parseAuthRequest(request);
       const details = await oauth.describeConsent(authRequest);
       const consent = await oauth.beginConsent(authRequest);
-      return consentResponse(details, consent.handle, "", consent.headers);
+      const binding = parseSetCookie(consent.headers.get("Set-Cookie"));
+      return consentResponse(details, consent.handle, "", consent.headers, 200, binding);
     }
 
     // POST: approve or deny the consent form posted by the browser.
     const form = await request.formData();
     const handle = String(form.get("handle") || "");
     const decision = String(form.get("decision") || "deny");
+    const binding = {
+      name: String(form.get("bindingName") || ""),
+      value: String(form.get("bindingValue") || ""),
+    };
+    const consentRequest = withConsentCookie(request, binding);
 
     if (decision !== "approve") {
-      const denied = await oauth.denyConsent(request, handle);
+      const denied = await oauth.denyConsent(consentRequest, handle);
       return new Response(null, { status: 302, headers: denied.headers });
     }
 
@@ -227,10 +255,10 @@ async function handleAuthorize(request, env) {
         redirectIsLoopback: form.get("redirectIsLoopback") === "1",
         scope: form.getAll("scope").map(String),
       };
-      return consentResponse(details, handle, "管理员密码不正确，请重试。", new Headers(), 401);
+      return consentResponse(details, handle, "管理员密码不正确，请重试。", new Headers(), 401, binding);
     }
 
-    const approved = await oauth.approveConsent(request, handle);
+    const approved = await oauth.approveConsent(consentRequest, handle);
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,
       userId: "owner",
