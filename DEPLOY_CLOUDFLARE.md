@@ -1,6 +1,8 @@
-# 部署到 Cloudflare（Worker + Container + OAuth 2.1）
+# 部署到 Cloudflare（纯 Worker + OAuth 2.1，不需要 Containers / Docker）
 
-本目录的 `deploy` 分支在保留 `oschina/mcp-gitee` 全部 Go 实现的前提下，增加了 Cloudflare 部署外壳。`master` 分支保持上游干净状态，所有部署相关改动只在 `deploy` 分支。
+本目录的 `deploy` 分支把 `oschina/mcp-gitee` 的 MCP 服务**用纯 JavaScript 重写进了 Cloudflare Worker**，部署后是一个单独 Worker，不需要 Cloudflare Containers、不需要 Docker、不需要 Workers Paid 套餐，**Workers Free 免费计划即可运行**（参考 vlees 项目的部署形态）。`master` 分支保持上游原样，所有部署改动只在 `deploy` 分支。
+
+上游 Go 代码（`main.go`、`operations/`、`Dockerfile` 等）保持不动；`Dockerfile` 仍可用于自建服务器/其他平台托管，但 Cloudflare 部署流程完全不再使用它。
 
 ## 架构
 
@@ -14,38 +16,46 @@ Cloudflare Worker  (src/index.js)
   │    ├─ /.well-known/oauth-authorization-server
   │    ├─ /register (DCR)  /oauth/token  /authorize
   │    └─ /authorize 页面由 ADMIN_PASSWORD 保护
-  └─ /mcp  ──►  GiteeMCPContainer (Durable Object)
-                    │  启动容器、等待就绪、剥离 Authorization 头
-                    ▼
-              Container: Go mcp-gitee --transport=http --address=0.0.0.0:8080
-                    │  GITEE_ACCESS_TOKEN 来自 Cloudflare Secret
-                    ▼
-                https://gitee.com/api/v5
+  └─ /mcp  (src/mcp.js: 无状态 Streamable HTTP MCP 服务)
+        └─ src/tools.js: 25 个 Gitee MCP 工具（与原 Go 实现一一对应）
+              └─ src/gitee.js: fetch https://gitee.com/api/v5
+                    Authorization: Bearer ${GITEE_ACCESS_TOKEN} (Cloudflare Secret)
 ```
+
+- Worker 运行时只跑 JS，Go 二进制不能直接运行，所以这里把 25 个工具（都是 Gitee REST API 的薄封装）按原实现的参数 schema、接口路径、请求方法、错误信息逐一对齐移植到了 JS。
+- MCP 协议部分是无状态的（只支持 `POST /mcp` 的 JSON-RPC：`initialize`、`ping`、`tools/list`、`tools/call`；`GET`/`DELETE /mcp` 返回 405），与上游 `--transport=http` 的 `WithStateLess(true)` 一致，也符合 Streamable HTTP 规范。
+- 响应内容直接返回 Gitee API 的 JSON（`get_file_content` 会把 base64 的 `content` 解码成文本，和上游一致），不再经过 Go struct 二次序列化，字段只会更全不会更少。
 
 新增 / 修改的文件：
 
 | 文件 | 作用 |
 |---|---|
-| `Dockerfile` | 改用 `golang:1.25.4-bookworm` 构建（匹配 `go.mod`），暴露 HTTP 传输并监听 `0.0.0.0:8080` |
-| `.dockerignore` | 避免把 `.git`、`node_modules`、密钥文件等打进构建上下文 |
-| `src/index.js` | Worker 入口：OAuth 2.1 授权/资源服务 + 授权确认页 + 容器 Durable Object |
-| `wrangler.jsonc` | Worker、Container、Durable Object、`OAUTH_KV`、默认只读工具白名单 |
+| `src/index.js` | Worker 入口：OAuth 2.1 授权/资源服务 + 授权确认页 + 路由 |
+| `src/mcp.js` | 无状态 MCP Streamable HTTP（JSON-RPC 2.0）处理器、工具白名单过滤、错误转 `isError` |
+| `src/tools.js` | 25 个工具定义（JSON Schema + handler），对应上游 `operations/**` |
+| `src/gitee.js` | Gitee API v5 客户端（Bearer PAT、查询串/JSON body、错误文案、base64 文件解码） |
+| `wrangler.jsonc` | Worker、`OAUTH_KV`、默认只读工具白名单（无 containers / durable_objects） |
 | `package.json` / `package-lock.json` | `@cloudflare/workers-oauth-provider`、`wrangler` |
-| `deploy.sh` / `config.toml.example` | 本地一键部署脚本（沿用 vlees 的 `config.toml` 工作流，需要本机 Docker） |
+| `deploy.sh` / `config.toml.example` | 本地一键部署脚本（沿用 vlees 的 `config.toml` 工作流，仅需 Node.js，不需要 Docker） |
 | `DEPLOY_CLOUDFLARE.md` | 本文档 |
+
+与上游 Go 实现的已知差异（均为修正上游笔误，其余行为一致）：
+
+- `create_issue`：上游 Go 代码拼的是 `/repos/{owner}/issues`（缺少 repo 段），这里用 Gitee 真实端点 `/repos/{owner}/{repo}/issues`。
+- `update_issue`：上游拼的是 `/repos/{owner}/issues/{number}`（缺少 repo 段），这里用 Gitee 真实端点 `PATCH /repos/{owner}/{repo}/issues/{number}`。
+- `update_issue` 的 schema 按上游共享选项保留了 `title` 为必填（和原实现一致），调用时请一并传入。
 
 ## 前提条件
 
-1. **Cloudflare 账号需要 Workers Paid 套餐（$5/月）**。Cloudflare Containers 在 Free 套餐不可用，Free 账号部署容器会失败。
-2. 一个 Gitee 个人访问令牌（PAT）：<https://gitee.com/profile/personal_access_tokens>。第一版默认只开放只读工具，令牌只勾选读取仓库/Issue/PR/通知等权限即可。
+1. **任意 Cloudflare 账号即可**（Free 计划可用，无需 Workers Paid）。Workers 免费额度：每天 10 万次请求、KV 每天 1000 次写/10 万次读，个人 MCP 使用足够。
+2. 一个 Gitee 个人访问令牌（PAT）：<https://gitee.com/profile/personal_access_tokens>。第一版默认只开放只读工具，令牌勾选读取仓库/Issue/PR/通知等权限即可。
 3. 设置一个足够强的 `ADMIN_PASSWORD`（建议 16 位以上随机字符串，如 `openssl rand -base64 24`）。
 
-不需要把任何密钥写进仓库。仓库里已经加入 `.gitignore`：`.dev.vars`、`.env`、`config.toml`、`.wrangler/`、`node_modules/`、`dist/` 都不会提交。
+不需要把任何密钥写进仓库。`.gitignore` 已包含 `.dev.vars`、`.env`、`config.toml`、`.wrangler/`、`node_modules/`、`dist/`。
 
-## 方式 A：GitHub → Workers Builds（推荐，不需要本地 Docker）
+## 方式 A：GitHub → Workers Builds（推荐，全程云端，不需要本机装任何工具）
 
-`deploy` 分支已推送到 `git@github.com:chatterzhao/mcp-gitee.git`。Cloudflare 会在云端构建 Dockerfile 镜像并部署，本机无需安装 Docker。
+`deploy` 分支已推送到 `git@github.com:chatterzhao/mcp-gitee.git`。
 
 1. 打开 <https://dash.cloudflare.com> → **Workers & Pages** → **Create** → 连接 Git 仓库（Workers Builds）→ 授权并选择 `chatterzhao/mcp-gitee`。
 2. 配置：
@@ -62,9 +72,9 @@ Cloudflare Worker  (src/index.js)
 5. 添加 Secret 后按页面提示保存/重新部署一次（或点 **Deploy** 重新构建），让 Worker 读取到新 Secret。
 6. 部署地址类似：`https://gitee-mcp.<你的 workers 子域>.workers.dev`（可在 Settings → Domains & Routes 查看）。MCP 端点就是该地址加 `/mcp`。
 
-> 首次部署完成后，Cloudflare 可能需要几分钟把容器镜像和实例准备好；期间 Worker 已可访问，但调用 `/mcp` 可能短暂报错，属于正常现象。
+> 纯 Worker 冷启动是毫秒级的，没有容器 provisioning 等待时间，部署完成后即可直接使用。
 
-## 方式 B：本地 wrangler / `deploy.sh`（需要本机 Docker）
+## 方式 B：本地 wrangler / `deploy.sh`（只需要 Node.js 20+）
 
 沿用 vlees 项目的 `config.toml` 工作流（`config.toml` 已在 `.gitignore` 中）：
 
@@ -75,7 +85,7 @@ cp config.toml.example config.toml
 ./deploy.sh
 ```
 
-`deploy.sh` 会：读取 `config.toml` → 检查 Docker → `npx wrangler deploy`（构建并推送容器镜像）→ 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN` 和 `ADMIN_PASSWORD`（不会回显密钥）。首次写入 Secrets 后再执行一次 `./deploy.sh` 或重新部署即可。
+`deploy.sh` 会：读取 `config.toml` → 检查 Node.js → `npx wrangler deploy` → 用 `wrangler secret put` 写入 `GITEE_ACCESS_TOKEN` 和 `ADMIN_PASSWORD`（不会回显密钥）。Secrets 立即生效，无需再次部署。
 
 也可以手动执行等价命令：
 
@@ -86,8 +96,6 @@ npx wrangler deploy
 npx wrangler secret put GITEE_ACCESS_TOKEN
 npx wrangler secret put ADMIN_PASSWORD
 ```
-
-> `wrangler deploy` 会调用本机 Docker 构建 `Dockerfile`；没有 Docker 时请用方式 A（Workers Builds 在云端构建）。
 
 ## 部署后验证
 
@@ -118,7 +126,7 @@ curl -sS -i -X POST "$BASE/mcp" -H 'content-type: application/json' -d '{}' | he
 2. URL 填 `https://gitee-mcp.<你的 workers 子域>.workers.dev/mcp`。
 3. 身份验证选 **OAuth**（由 `.well-known` 自动发现，无需填 OAuth 客户端信息）。
 4. 点击授权后会打开本服务的 `/authorize` 页面，输入 `ADMIN_PASSWORD` → **允许**。
-5. 返回 ChatGPT 后应能看到工具列表（第一版为只读工具）。
+5. 返回 ChatGPT 后应能看到工具列表（第一版为 15 个只读工具）。
 
 ### Codex CLI
 
@@ -133,11 +141,11 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 
 ## 安全设计
 
-- **两套凭据严格分离**：客户端带来的 `Authorization: Bearer <OAuth access token>` 在 Worker/DO 内被剥离，绝不会被转发进容器当作 Gitee PAT；容器只使用 Cloudflare Secret `GITEE_ACCESS_TOKEN`。
+- **两套凭据严格分离**：客户端带来的 `Authorization: Bearer <OAuth access token>` 只用于 Worker 侧的 OAuth 校验；调用 Gitee API 时只使用 Cloudflare Secret `GITEE_ACCESS_TOKEN`，OAuth token 永远不会被当成 Gitee PAT。
 - **访问保护**：`/mcp` 只能通过本项目签发的 OAuth access token 访问（1 小时有效 + 30 天 refresh token）；`/authorize` 的「允许」动作必须输入 `ADMIN_PASSWORD`（恒定时间比较，长度不足 8 位时直接拒绝）。
 - **授权页防伪**：使用库自带的 `beginConsent` / `approveConsent` / `denyConsent`（浏览器绑定 Cookie、一次性 handle），页面带 CSP、禁止 iframe、所有客户端字段都做 HTML 转义。
-- **默认只读**：`wrangler.jsonc` 的 `vars.ENABLED_TOOLSETS` 限定只开放只读工具；同时 Worker 会删除客户端自带的 `X-MCP-Enabled-Tools` / `X-MCP-Disabled-Tools` 请求头，防止按请求绕过白名单。
-- **密钥不落库**：`GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 只保存在 Cloudflare Secret，仓库内无任何真实密钥。
+- **默认只读**：`wrangler.jsonc` 的 `vars.ENABLED_TOOLSETS` 只开放 15 个只读工具；`DISABLED_TOOLSETS` 为备用黑名单。客户端无法通过请求头影响工具列表（白名单只在服务端配置中读取）。
+- **密钥不落库**：`GITEE_ACCESS_TOKEN`、`ADMIN_PASSWORD` 只保存在 Cloudflare Secret，仓库内无任何真实密钥；`GITEE_API_BASE` 可在需要时指向兼容 Gitee API v5 的代理。
 - **CIMD**：开启 `client_id_metadata_document_supported`，ChatGPT 会用其 Client ID 元数据文档作为 `client_id`，无需动态注册。
 
 ## 开放写工具（可选）
@@ -146,11 +154,13 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 
 ```jsonc
 "vars": {
-  "ENABLED_TOOLSETS": "list_user_repos,get_file_content,..."
+  "ENABLED_TOOLSETS": "list_user_repos,get_file_content,search_files_by_content,list_releases,search_open_source_repositories,compare_branches_tags,list_repo_pulls,get_pull_detail,get_diff_files,list_comments,get_repo_issue_detail,list_repo_issues,list_user_notifications,get_user_info,search_users"
 }
 ```
 
-如需开放写操作（会创建 Issue、评论、合并 PR 等），把对应工具名加进 `ENABLED_TOOLSETS`，或删除该变量改为全量开放；同时确认 Gitee PAT 有相应权限。全部工具名见 `README.md` 的 Available Tools 表，写工具包括：`create_repo`、`create_release`、`fork_repository`、`create_pull`、`update_pull`、`merge_pull`、`manage_pull_review`、`create_comment`、`create_issue`、`update_issue`。修改后重新部署即可。
+如需开放写操作（会创建 Issue、评论、合并 PR 等），把对应工具名加进 `ENABLED_TOOLSETS`，或删除该变量改为全量开放（25 个工具）；同时确认 Gitee PAT 有相应权限。全部工具名见 `README.md` 的 Available Tools 表，写工具包括：`create_repo`、`create_release`、`fork_repository`、`create_pull`、`update_pull`、`merge_pull`、`manage_pull_review`、`create_comment`、`create_issue`、`update_issue`。修改后重新部署即可。
+
+也可以直接在 Cloudflare Dashboard → 该 Worker → Settings → Variables and Secrets 编辑 `ENABLED_TOOLSETS` 变量并保存（Dashboard 上改 `vars` 会触发一次重新部署）。
 
 ## 自定义域名
 
@@ -160,21 +170,37 @@ codex mcp login gitee    # 浏览器会打开 /authorize，输入 ADMIN_PASSWORD
 
 | 现象 | 处理 |
 |---|---|
-| 部署报 Containers 不可用 / 需要升级套餐 | 升级到 Workers Paid（$5/月） |
-| 部署成功但 `/mcp` 调用报容器错误 | 首次部署等待几分钟让容器完成 provisioning；再看 Containers 面板 / `npx wrangler tail` 日志 |
-| 容器启动立即失败 | 检查 Secrets 是否已设置 `GITEE_ACCESS_TOKEN`；`wrangler tail` 里会看到 `GITEE_ACCESS_TOKEN secret is not configured` |
-| ChatGPT 授权失败 | 依次确认 `/healthz`、`/.well-known/oauth-protected-resource/mcp`、`/.well-known/oauth-authorization-server` 公网可达且为 HTTPS；`/mcp` 无 token 返回 401 且带 `WWW-Authenticate`；用 `npx wrangler tail` 查看 `[oauth]` 日志 |
-| 提示密码错误 | 确认 Dashboard 里的 `ADMIN_PASSWORD` 已保存并重新部署；密码长度需 ≥ 8 |
-| 本地 `wrangler deploy` 报找不到 Docker | 用方式 A（Workers Builds）在云端构建镜像 |
-| Gitee API 报 401/权限不足 | 检查 `GITEE_ACCESS_TOKEN` 是否有效、是否有对应仓库/Issue/PR 权限；只读工具需要读取权限 |
+| 部署失败提示找不到 `OAUTH_KV` / 权限不足 | 确认 API Token 含 Workers Scripts:Edit 与 Workers KV:Edit；Workers Builds 方式会自动创建绑定 |
+| `/mcp` 返回 401 | 属正常（需 OAuth token）。用 ChatGPT/Codex 走 OAuth，或按上面验证命令检查元数据是否可达 |
+| ChatGPT 授权失败 | 依次确认 `/healthz`、`/.well-known/oauth-protected-resource/mcp`、`/.well-known/oauth-authorization-server` 公网可达且为 HTTPS；`npx wrangler tail` 查看 `[oauth]` 日志 |
+| 提示密码错误 | 确认 Dashboard 里的 `ADMIN_PASSWORD` 已保存；密码长度需 ≥ 8 |
+| 工具返回 `Authentication failed: Please check your Gitee access token` | `GITEE_ACCESS_TOKEN` 未设置或已失效，重新写入 Secret |
+| 工具返回 `API error (403/404): ...` | Gitee PAT 权限不足，或仓库/Issue/PR 不存在、无权访问 |
+| 工具返回 `Network error: Unable to connect to Gitee API` | Gitee 不可达或 `GITEE_API_BASE` 配置错误 |
+| 工具返回 `Invalid parameter: number...` | `number` 类参数需为整数（数字或整数字符串） |
+| 工具列表缺少某些工具 | 检查 `wrangler.jsonc` 或 Dashboard 里的 `ENABLED_TOOLSETS`；写工具默认被白名单挡住 |
+| 想看请求日志 | `npx wrangler tail`（Workers Logs），工具错误会带 `[mcp-gitee]` 前缀 |
 
-## 不用 Paid 套餐的替代思路
+## 本地自测（无需 Docker / 无需 Cloudflare 账号）
 
-如果暂时不升级 Workers Paid，无法使用 Cloudflare Containers，可以：
+`.wrangler/test/`（gitignored）里有两套测试：
 
-1. 把 Go 服务部署到任意支持 Docker 的平台（VPS、Fly.io、Render、Koyeb 等），再把本 Worker 的 `GiteeMCPContainer` 转发目标改为该上游 HTTPS URL —— OAuth、授权页、只读白名单等代码都可以复用；
-2. 或把 Gitee MCP 的只读工具用纯 Worker（JS）重写，完全不依赖容器，但这会脱离上游 Go 实现，工作量大得多。
+1. **工具处理器单元测试**（25 个工具全覆盖 + 参数/错误/白名单）：
 
-## 本地自测（可选，无需 Docker）
+```bash
+node .wrangler/test/tools.test.mjs
+# 本地起 mock Gitee API :9901，校验每个工具的方法/路径/查询串/请求体/鉴权头/返回内容
+```
 
-`.wrangler/test/`（gitignored）里有一套用 stub Durable Object 跑通的 OAuth 全流程测试（DCR → `/authorize` 密码校验 → PKCE 换 token → 带 token 访问 `/mcp` → refresh）。启动 `wrangler dev --config .wrangler/test/wrangler.jsonc --port 8799` 后运行 `node .wrangler/test/oauth-flow.test.mjs` 即可复现。
+2. **完整端到端测试**（OAuth 发现 → DCR → 授权页密码校验 → PKCE 换 token → MCP initialize / tools/list / tools/call / 通知 / 405 / refresh）：
+
+```bash
+# 终端 1：启动本地 Worker（mock Gitee API 由测试脚本自己起在 :9901）
+WRANGLER_SEND_METRICS=false npx wrangler dev --ip 127.0.0.1 --port 8799 \
+  --var GITEE_API_BASE:http://127.0.0.1:9901/api/v5 \
+  --var GITEE_ACCESS_TOKEN:test-gitee-pat \
+  --var ADMIN_PASSWORD:test-admin-pass-1234
+
+# 终端 2：
+node .wrangler/test/mcp-e2e.test.mjs
+```

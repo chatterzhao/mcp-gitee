@@ -2,7 +2,7 @@
   "name": "mcp-gitee-cloudflare",
   "version": "1.0.0",
   "private": true,
-  "description": "Cloudflare deployment wrapper for oschina/mcp-gitee (Worker + Container + OAuth 2.1)",
+  "description": "Cloudflare Worker deployment of mcp-gitee (pure JS MCP server + OAuth 2.1, no Containers)",
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",

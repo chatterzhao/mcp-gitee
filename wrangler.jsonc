@@ -12,33 +12,6 @@
   "observability": {
     "enabled": true
   },
-  // Worker + container: Wrangler/Workers Builds builds ./Dockerfile to an
-  // linux/amd64 image and runs it behind the GiteeMCPContainer Durable Object.
-  "containers": [
-    {
-      "class_name": "GiteeMCPContainer",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "base": {
-          "dockerfile": "./Dockerfile"
-        }
-      }
-    }
-  ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "GITEE_MCP",
-        "class_name": "GiteeMCPContainer"
-      }
-    ]
-  },
-  "exports": {
-    "GiteeMCPContainer": {
-      "type": "durable-object",
-      "storage": "sqlite"
-    }
-  },
   // OAuth 2.1 grants/tokens/clients storage. No id needed: Wrangler
   // provisions the namespace on first deploy and keeps it linked.
   "kv_namespaces": [
@@ -46,10 +19,12 @@
       "binding": "OAUTH_KV"
     }
   ],
-  // Read-only allowlist for the first deployment. Remove this var (or use
-  // DISABLED_TOOLSETS instead) to expose write tools such as create_issue,
-  // merge_pull, create_pull, create_comment, update_issue...
+  // Pure Worker: no Containers, no Durable Objects — works on the Workers
+  // Free plan. Read-only allowlist for the first deployment; remove this var
+  // (or use DISABLED_TOOLSETS instead) to expose write tools such as
+  // create_issue, merge_pull, create_pull, create_comment, update_issue...
   // Secrets (GITEE_ACCESS_TOKEN, ADMIN_PASSWORD) are NOT stored here.
+  // Optional var: GITEE_API_BASE (default https://gitee.com/api/v5).
   "vars": {
     "ENABLED_TOOLSETS": "list_user_repos,get_file_content,search_files_by_content,list_releases,search_open_source_repositories,compare_branches_tags,list_repo_pulls,get_pull_detail,get_diff_files,list_comments,get_repo_issue_detail,list_repo_issues,list_user_notifications,get_user_info,search_users"
   }

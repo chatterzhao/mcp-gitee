@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker front door for oschina/mcp-gitee.
+ * Cloudflare Worker for oschina/mcp-gitee — pure JavaScript, no Containers.
  *
  *   ChatGPT / Codex / MCP client
  *        │  HTTPS  (OAuth 2.1 access token)
@@ -7,133 +7,22 @@
  *   Worker (this file)
  *        ├─ OAuth authorization + resource server (workers-oauth-provider)
  *        ├─ /authorize consent page, gated by ADMIN_PASSWORD
- *        └─ /mcp  ──►  GiteeMCPContainer Durable Object  ──►  Go mcp-gitee (:8080, Streamable HTTP)
+ *        └─ /mcp  ──►  mcp.js / tools.js (Streamable HTTP MCP server)
+ *                          └── fetch ──► https://gitee.com/api/v5
  *
  * Secrets (set in Cloudflare dashboard or with `wrangler secret put`):
- *   - GITEE_ACCESS_TOKEN : Gitee personal access token used by the container
+ *   - GITEE_ACCESS_TOKEN : Gitee personal access token used for API calls
  *   - ADMIN_PASSWORD     : password protecting the /authorize consent page
  *
  * Vars (wrangler.jsonc):
- *   - ENABLED_TOOLSETS / DISABLED_TOOLSETS / GITEE_API_BASE : forwarded to container
+ *   - ENABLED_TOOLSETS / DISABLED_TOOLSETS : tool allow/deny list
+ *   - GITEE_API_BASE (optional)            : override the Gitee API base URL
  */
-import { DurableObject } from "cloudflare:workers";
 import { OAuthProvider, AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
+import { handleMcpRequest } from "./mcp.js";
 
 const MCP_PATH = "/mcp";
-const CONTAINER_PORT = 8080;
-const CONTAINER_INSTANCE = "singleton";
-const CONTAINER_INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 const OAUTH_SCOPE = "mcp";
-
-// ---------------------------------------------------------------------------
-// Container Durable Object
-// ---------------------------------------------------------------------------
-
-export class GiteeMCPContainer extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.starting = undefined;
-    this.monitoring = undefined;
-
-    // Restore the inactivity timeout and exit monitoring after a DO restart.
-    if (ctx.container?.running) {
-      void ctx.blockConcurrencyWhile(() =>
-        ctx.container.setInactivityTimeout(CONTAINER_INACTIVITY_TIMEOUT_MS),
-      );
-      this.observeExit();
-    }
-  }
-
-  async fetch(request) {
-    // Share startup across concurrent requests, including after a failed attempt.
-    this.starting ??= this.startAndWaitForPort().finally(() => {
-      this.starting = undefined;
-    });
-    await this.starting;
-
-    const url = new URL(request.url);
-    url.protocol = "http:";
-    url.host = "container";
-    const forwarded = new Request(url, request);
-
-    // The incoming Authorization header is the Worker's own OAuth access token,
-    // NOT a Gitee PAT. The Go server would treat it as a Gitee token, so strip
-    // it and let the container use its GITEE_ACCESS_TOKEN environment variable.
-    forwarded.headers.delete("authorization");
-    forwarded.headers.delete("host");
-
-    // Global ENABLED_TOOLSETS is the authority; do not let a caller widen the
-    // tool list with per-request filtering headers.
-    forwarded.headers.delete("x-mcp-enabled-tools");
-    forwarded.headers.delete("x-mcp-disabled-tools");
-
-    return this.ctx.container.getTcpPort(CONTAINER_PORT).fetch(forwarded);
-  }
-
-  async startAndWaitForPort() {
-    const container = this.ctx.container;
-
-    if (!container.running) {
-      const token = this.env.GITEE_ACCESS_TOKEN;
-      if (typeof token !== "string" || token.trim() === "") {
-        throw new Error("GITEE_ACCESS_TOKEN secret is not configured on the Worker");
-      }
-
-      const env = { GITEE_ACCESS_TOKEN: token };
-      for (const key of ["GITEE_API_BASE", "ENABLED_TOOLSETS", "DISABLED_TOOLSETS"]) {
-        const value = this.env[key];
-        if (typeof value === "string" && value.trim() !== "") {
-          env[key] = value;
-        }
-      }
-
-      container.start({
-        image: container.images.base,
-        instance: "lite",
-        // The Go process must reach https://gitee.com/api/v5.
-        enableInternet: true,
-        env,
-      });
-    }
-
-    this.observeExit();
-    await container.setInactivityTimeout(CONTAINER_INACTIVITY_TIMEOUT_MS);
-
-    // start() returns before the HTTP server is ready. Any HTTP response from
-    // the Go server (even 400/404/405) proves it is listening.
-    const port = container.getTcpPort(CONTAINER_PORT);
-    let lastError;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        const response = await port.fetch(`http://container${MCP_PATH}`, {
-          method: "GET",
-          signal: AbortSignal.timeout(1000),
-        });
-        await response.body?.cancel();
-        return;
-      } catch (error) {
-        lastError = error;
-      }
-      await scheduler.wait(200);
-    }
-
-    throw new Error(`Container did not become ready on port ${CONTAINER_PORT}`, {
-      cause: lastError,
-    });
-  }
-
-  observeExit() {
-    if (this.monitoring) return;
-    this.monitoring = this.ctx
-      .container.monitor()
-      .then(() => console.log("Gitee MCP container exited"))
-      .catch((error) => console.error("Gitee MCP container failed:", error))
-      .finally(() => {
-        this.monitoring = undefined;
-      });
-    this.ctx.waitUntil(this.monitoring);
-  }
-}
 
 // ---------------------------------------------------------------------------
 // OAuth-protected MCP API handler
@@ -142,7 +31,7 @@ export class GiteeMCPContainer extends DurableObject {
 const apiHandler = {
   async fetch(request, env) {
     // Reached only after OAuthProvider validated a bearer access token.
-    return env.GITEE_MCP.getByName(CONTAINER_INSTANCE).fetch(request);
+    return handleMcpRequest(request, env);
   },
 };
 

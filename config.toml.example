@@ -5,14 +5,13 @@
 # 使用流程:
 #   1. cp config.toml.example config.toml
 #   2. 编辑 config.toml，填写真实值
-#   3. ./deploy.sh   （需要本机 Docker 在运行）
+#   3. ./deploy.sh   （纯 Worker 部署，不需要本机 Docker）
 #
 # ⚠️ config.toml 含敏感信息，已被 .gitignore 忽略，切勿提交或发给他人。
 #    本文件只是模板，不要把真实密钥写进 config.toml.example。
 #
-# 如果本机没有 Docker：不推荐使用本脚本，改用 Cloudflare Dashboard 的
-# Workers Builds 连接 GitHub（部署分支 deploy），在云端构建镜像，见
-# DEPLOY_CLOUDFLARE.md。
+# 不想用脚本时也可以：Cloudflare Dashboard 的 Workers Builds 连接 GitHub
+# （部署分支 deploy），或本机执行 npx wrangler deploy，见 DEPLOY_CLOUDFLARE.md。
 # ========================================
 
 [cloudflare]
@@ -23,7 +22,6 @@ account_id = "your-account-id"
 # 建议自定义 Token，至少需要权限:
 #   - 帐户 → Workers 脚本 → 编辑（Workers Scripts:Edit）
 #   - 帐户 → Workers KV Storage → 编辑（自动创建 OAUTH_KV 需要）
-#   - 帐户 → Containers / Workers 相关权限（如部署时报权限不足，按报错补充）
 api_token = "your-cloudflare-api-token"
 
 [gitee]
