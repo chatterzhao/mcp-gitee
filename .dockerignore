@@ -1,0 +1,14 @@
+# Keep the Docker build context small and free of local secrets.
+.git
+.gitignore
+node_modules
+dist
+.wrangler
+.dev.vars
+.env
+.env.*
+config.toml
+*.log
+*.md
+docs
+npm

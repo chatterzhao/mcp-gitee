@@ -1,0 +1,44 @@
+# ========================================
+# Cloudflare + Gitee MCP 部署配置模板
+# ========================================
+#
+# 使用流程:
+#   1. cp config.toml.example config.toml
+#   2. 编辑 config.toml，填写真实值
+#   3. ./deploy.sh   （需要本机 Docker 在运行）
+#
+# ⚠️ config.toml 含敏感信息，已被 .gitignore 忽略，切勿提交或发给他人。
+#    本文件只是模板，不要把真实密钥写进 config.toml.example。
+#
+# 如果本机没有 Docker：不推荐使用本脚本，改用 Cloudflare Dashboard 的
+# Workers Builds 连接 GitHub（部署分支 deploy），在云端构建镜像，见
+# DEPLOY_CLOUDFLARE.md。
+# ========================================
+
+[cloudflare]
+# Account ID: Cloudflare Dashboard → Workers & Pages → Account Details
+account_id = "your-account-id"
+
+# API Token: https://dash.cloudflare.com/profile/api-tokens
+# 建议自定义 Token，至少需要权限:
+#   - 帐户 → Workers 脚本 → 编辑（Workers Scripts:Edit）
+#   - 帐户 → Workers KV Storage → 编辑（自动创建 OAUTH_KV 需要）
+#   - 帐户 → Containers / Workers 相关权限（如部署时报权限不足，按报错补充）
+api_token = "your-cloudflare-api-token"
+
+[gitee]
+# Gitee 个人访问令牌: https://gitee.com/profile/personal_access_tokens
+# 会作为 Worker Secret `GITEE_ACCESS_TOKEN` 写入，只存在于 Cloudflare。
+access_token = "your-gitee-personal-access-token"
+
+[auth]
+# /authorize 授权确认页的管理员密码（ChatGPT 等客户端 OAuth 授权时输入）
+# 至少 8 位；建议 16 位以上随机字符串: openssl rand -base64 24
+# 会作为 Worker Secret `ADMIN_PASSWORD` 写入。
+admin_password = "use-a-long-random-password"
+
+# 提示：
+# - 只读/可写工具白名单由 wrangler.jsonc 的 vars.ENABLED_TOOLSETS 控制，
+#   修改后重新执行 ./deploy.sh 即可。
+# - 想用自定义域名：部署完成后在 Cloudflare Dashboard → 该 Worker →
+#   Settings → Domains & Routes 添加 Custom Domain，无需改这里。
