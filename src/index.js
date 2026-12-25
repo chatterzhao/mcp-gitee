@@ -245,9 +245,6 @@ async function handleAuthorize(request, env) {
     }
 
     // POST: approve or deny the consent form posted by the browser.
-    if (request.headers.get("Origin") && request.headers.get("Origin") !== origin) {
-      return new Response("Forbidden\n", { status: 403 });
-    }
     const form = await request.formData();
     const handle = String(form.get("handle") || "");
     const decision = String(form.get("decision") || "deny");
